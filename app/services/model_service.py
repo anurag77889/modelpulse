@@ -5,7 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.core.exceptions import ForbiddenException, NotFoundException
+from app.core.exceptions import NotFoundException
 from app.core.logging import logger
 from app.core.redis import redis_client
 from app.models.alert import Alert
@@ -35,11 +35,12 @@ def get_model_by_id(db: Session, model_id: int) -> MLModel:
 def get_model_for_user(db: Session, model_id: int, current_user_id: int) -> MLModel:
     """
     Fetch a single model by ID and verify the caller owns it.
-    Raises 404 if not found, 403 if owned by another user.
+    Raises 404 both when it doesn't exist and when another user owns it,
+    so callers can't probe which model ids exist.
     """
     model = get_model_by_id(db, model_id)
     if model.owner_id != current_user_id:
-        raise ForbiddenException
+        raise NotFoundException
     return model
 
 

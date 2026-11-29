@@ -4,7 +4,7 @@ from datetime import datetime
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ForbiddenException, NotFoundException
+from app.core.exceptions import NotFoundException
 from app.models.ml_model import MLModel
 from app.models.prediction import Prediction
 from app.schemas.prediction import PredictionCreate, PredictionUpdate
@@ -17,9 +17,10 @@ def _assert_model_ownership(model: MLModel, user_id: int) -> None:
     """
     Reusable ownership guard.
     Centralised so we don't repeat this check in every function.
+    Raises 404, not 403, so callers can't probe which model ids exist.
     """
     if model.owner_id != user_id:
-        raise ForbiddenException
+        raise NotFoundException
 
 
 def log_prediction(

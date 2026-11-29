@@ -161,7 +161,7 @@ class TestResolveAlert:
 
         assert response.status_code == 404
 
-    def test_resolve_alert_forbidden(
+    def test_resolve_other_users_alert_returns_404(
         self, client: TestClient, registered_model: dict, auth_headers: dict
     ):
         # Second user tries to label first user's prediction
@@ -192,7 +192,7 @@ class TestResolveAlert:
             f"/models/{model_id}/alerts/{alert_id}/resolve",
             headers=attacker_headers,
         )
-        assert response.status_code == 403
+        assert response.status_code == 404
 
     def test_resolve_alert_idempotent(
         self,

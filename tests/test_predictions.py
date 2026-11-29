@@ -405,7 +405,7 @@ class TestLabelPrediction:
         )
         assert response.status_code == 404
 
-    def test_label_prediction_forbidden(
+    def test_label_other_users_prediction_returns_404(
         self, client: TestClient, registered_model: dict, logged_prediction: dict
     ):
         # Second user tries to label first user's prediction
@@ -436,7 +436,7 @@ class TestLabelPrediction:
             },
             headers=attacker_headers,
         )
-        assert response.status_code == 403
+        assert response.status_code == 404
 
 
 class TestPredictionStats:

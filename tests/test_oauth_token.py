@@ -250,7 +250,7 @@ class TestScopeEnforcement:
             f"/models/{registered_model['id']}",
             headers={"Authorization": f"Bearer {token}"},
         )
-        assert response.status_code in (403, 404)
+        assert response.status_code == 404
 
     def test_me_rejects_client_tokens(
         self, client: TestClient, client_token, registered_user: dict
