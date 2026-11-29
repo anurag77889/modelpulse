@@ -286,3 +286,41 @@ class TestRegisterRace:
             },
         )
         assert response.status_code == 201
+
+
+class TestPasswordLength:
+    """bcrypt reads only the first 72 bytes, so longer passwords are refused
+    at registration instead of being silently truncated."""
+
+    def _register(self, client: TestClient, password: str):
+        return client.post(
+            "/auth/register",
+            json={
+                "email": "length@example.com",
+                "username": "lengthuser",
+                "password": password,
+            },
+        )
+
+    def test_72_bytes_is_accepted(self, client: TestClient):
+        assert self._register(client, "a" * 72).status_code == 201
+
+    def test_73_bytes_is_rejected_with_a_clear_message(self, client: TestClient):
+        response = self._register(client, "a" * 73)
+        assert response.status_code == 422
+        assert "72 bytes" in response.json()["detail"][0]["msg"]
+
+    def test_limit_counts_bytes_not_characters(self, client: TestClient):
+        # 36 two-byte characters = 72 bytes (ok); 37 = 74 bytes (too long)
+        assert self._register(client, "é" * 36).status_code == 201
+
+    def test_multibyte_password_over_limit_is_rejected(self, client: TestClient):
+        response = self._register(client, "é" * 37)
+        assert response.status_code == 422
+
+    def test_two_long_passwords_can_no_longer_collide(self, client: TestClient):
+        """Without the limit, these two differ only after byte 72 and would
+        hash identically."""
+        shared = "x" * 72
+        assert self._register(client, shared + "AAAA").status_code == 422
+        assert self._register(client, shared + "BBBB").status_code == 422
