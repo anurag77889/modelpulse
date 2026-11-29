@@ -1,3 +1,4 @@
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import CredentialsException, DuplicateException
@@ -35,7 +36,13 @@ def create_user(db: Session, payload: UserCreate) -> User:
         hashed_password=hash_password(payload.password),
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Two registrations raced past the checks above; the unique
+        # constraints on email and username decided the winner.
+        db.rollback()
+        raise DuplicateException
     db.refresh(user)  # Reload from DB to get generated ID
     return user
 

@@ -239,3 +239,50 @@ class TestLoginTiming:
 
         # "$2b$12$..." -> same bcrypt version and cost factor
         assert _DUMMY_HASH[:7] == real_hash[:7]
+
+
+class TestRegisterRace:
+    """Two registrations can both pass the duplicate checks; the database's
+    unique constraints must then produce a 409, not a 500."""
+
+    def _register(self, client: TestClient, email: str, username: str):
+        from unittest.mock import patch
+
+        # Simulate losing the race: the pre-checks see nothing, even though
+        # the user was created by the other request in the meantime.
+        with (
+            patch("app.services.auth_service.get_user_by_email", return_value=None),
+            patch("app.services.auth_service.get_user_by_username", return_value=None),
+        ):
+            return client.post(
+                "/auth/register",
+                json={"email": email, "username": username, "password": "password123"},
+            )
+
+    def test_duplicate_email_after_passing_checks_is_409(
+        self, client: TestClient, registered_user: dict
+    ):
+        response = self._register(client, "test@example.com", "brandnewname")
+        assert response.status_code == 409
+
+    def test_duplicate_username_after_passing_checks_is_409(
+        self, client: TestClient, registered_user: dict
+    ):
+        response = self._register(client, "brandnew@example.com", "testuser")
+        assert response.status_code == 409
+
+    def test_failed_registration_leaves_session_usable(
+        self, client: TestClient, registered_user: dict
+    ):
+        """The rollback must leave the connection healthy for later requests."""
+        self._register(client, "test@example.com", "brandnewname")
+
+        response = client.post(
+            "/auth/register",
+            json={
+                "email": "fresh@example.com",
+                "username": "freshuser",
+                "password": "password123",
+            },
+        )
+        assert response.status_code == 201
