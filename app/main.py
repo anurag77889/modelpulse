@@ -96,7 +96,8 @@ def health_check():
 def health():
     """
     Dedicated health check endpoint.
-    Railway pings this to verify the service is alive.
+    The ALB target group and the container HEALTHCHECK poll this to verify
+    the API process is alive. It deliberately checks no dependencies.
     """
     return {"status": "healthy"}
 
@@ -106,7 +107,9 @@ def health():
 def redis_health():
     """
     Dedicated Redis health check endpoint.
-    Railway pings this to verify the redis service is alive.
+    Reports whether Redis is reachable. It is not used as a liveness check:
+    the API keeps serving without Redis, so a 503 here must not take the
+    task out of the load balancer.
     """
     try:
         redis_client.ping()
