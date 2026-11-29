@@ -171,3 +171,71 @@ class TestGetMe:
         )
 
         assert response.status_code == 401
+
+
+class TestLoginTiming:
+    """A login for an unknown email must cost the same bcrypt work as a
+    login with a wrong password, or response time reveals which emails
+    have accounts."""
+
+    def test_unknown_email_still_runs_bcrypt(self, client: TestClient):
+        from unittest.mock import patch
+
+        from app.services.auth_service import _DUMMY_HASH
+
+        with patch(
+            "app.services.auth_service.verify_password", return_value=False
+        ) as verify:
+            response = client.post(
+                "/auth/login",
+                json={"email": "ghost@example.com", "password": "password123"},
+            )
+
+        assert response.status_code == 401
+        verify.assert_called_once_with("password123", _DUMMY_HASH)
+
+    def test_known_email_wrong_password_runs_bcrypt_once(
+        self, client: TestClient, registered_user: dict
+    ):
+        from unittest.mock import patch
+
+        with patch(
+            "app.services.auth_service.verify_password", return_value=False
+        ) as verify:
+            response = client.post(
+                "/auth/login",
+                json={"email": "test@example.com", "password": "wrongpassword"},
+            )
+
+        assert response.status_code == 401
+        assert verify.call_count == 1
+
+    def test_unknown_and_wrong_password_look_identical(
+        self, client: TestClient, registered_user: dict
+    ):
+        unknown = client.post(
+            "/auth/login",
+            json={"email": "ghost@example.com", "password": "password123"},
+        )
+        wrong = client.post(
+            "/auth/login",
+            json={"email": "test@example.com", "password": "wrongpassword"},
+        )
+        assert unknown.status_code == wrong.status_code == 401
+        assert unknown.json() == wrong.json()
+
+    def test_dummy_hash_uses_the_same_cost_as_real_hashes(
+        self, client: TestClient, registered_user: dict
+    ):
+        from app.models.user import User
+        from app.services.auth_service import _DUMMY_HASH
+        from tests.conftest import TestingSessionLocal
+
+        db = TestingSessionLocal()
+        try:
+            real_hash = db.query(User).one().hashed_password
+        finally:
+            db.close()
+
+        # "$2b$12$..." -> same bcrypt version and cost factor
+        assert _DUMMY_HASH[:7] == real_hash[:7]
