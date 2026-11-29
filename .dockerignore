@@ -50,5 +50,4 @@ README.md
 .github/
 
 # Deployment configs not needed inside the image
-railway.toml
 docker-compose.yml
