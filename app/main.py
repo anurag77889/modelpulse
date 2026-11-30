@@ -30,7 +30,7 @@ async def lifespan(app: FastAPI):
 
     if settings.DEBUG:
         Base.metadata.create_all(bind=engine)
-    logger.info("Database tables verified")
+        logger.info("Database tables verified")
     yield
     # Shutdown
     redis_client.close()
@@ -121,3 +121,4 @@ def redis_health():
                 "service": "redis",
             },
         )
+
