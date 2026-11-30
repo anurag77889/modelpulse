@@ -5,7 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    APP_NAME: str = "ML Monitor API"
+    APP_NAME: str = "Modelpulse"
     ENVIRONMENT: Literal["development", "test", "production"]
     DEBUG: bool = False
     TESTING: bool = False
