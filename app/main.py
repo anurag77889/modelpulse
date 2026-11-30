@@ -10,7 +10,6 @@ from slowapi.middleware import SlowAPIMiddleware
 from app.config import settings
 from app.core.logging import logger
 from app.core.redis import redis_client
-from app.database import Base, engine
 from app.limiter import limiter
 from app.models import Alert, MLModel, Prediction, User  # noqa: F401
 from app.routers import alerts, auth, models, oauth, predictions
@@ -28,9 +27,6 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Redis unavailable: {e}. Continuing without cache.")
 
-    if settings.DEBUG:
-        Base.metadata.create_all(bind=engine)
-        logger.info("Database tables verified")
     yield
     # Shutdown
     redis_client.close()
@@ -121,3 +117,4 @@ def redis_health():
                 "service": "redis",
             },
         )
+
