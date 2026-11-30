@@ -117,4 +117,3 @@ def redis_health():
                 "service": "redis",
             },
         )
-
