@@ -21,6 +21,7 @@ SETTINGS_ENV_VARS = (
     "CELERY_ACCEPT_CONTENT",
     "CORS_ORIGINS",
     "TRUSTED_PROXY_COUNT",
+    "DRIFT_MIN_SCALE",
     "REFRESH_TOKEN_EXPIRE_DAYS",
     "REFRESH_REUSE_GRACE_SECONDS",
     "CLIENT_TOKEN_EXPIRE_MINUTES",
@@ -188,3 +189,19 @@ def test_refresh_reuse_grace_can_be_disabled():
 def test_negative_refresh_reuse_grace_fails():
     with pytest.raises(ValidationError, match="REFRESH_REUSE_GRACE_SECONDS"):
         make_settings(**BASE_SETTINGS, REFRESH_REUSE_GRACE_SECONDS=-1)
+
+
+def test_drift_min_scale_defaults_to_one_percentage_point():
+    assert make_settings(**BASE_SETTINGS).DRIFT_MIN_SCALE == 0.01
+
+
+def test_drift_min_scale_can_be_changed():
+    settings = make_settings(**BASE_SETTINGS, DRIFT_MIN_SCALE=0.05)
+    assert settings.DRIFT_MIN_SCALE == 0.05
+
+
+@pytest.mark.parametrize("value", [0, -0.01])
+def test_drift_min_scale_must_be_above_zero(value):
+    """A zero floor would bring back the division-by-nothing blind spot."""
+    with pytest.raises(ValidationError, match="DRIFT_MIN_SCALE"):
+        make_settings(**BASE_SETTINGS, DRIFT_MIN_SCALE=value)
