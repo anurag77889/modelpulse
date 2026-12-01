@@ -3,6 +3,53 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# SECRET_KEY signs every login token: anyone who can guess it can forge a
+# token for any user. These checks are a floor, not proof of strength. They
+# catch a template or placeholder deployed by mistake, not every weak key a
+# person could invent.
+MIN_SECRET_KEY_LENGTH = 32  # 256 bits, the minimum for HS256 (RFC 7518, 3.2)
+MIN_SECRET_KEY_DISTINCT_CHARS = 10
+# Words that show a key was copied from a template instead of generated.
+_PLACEHOLDER_WORDS = (
+    "your_secret",
+    "secret_key_here",
+    "changeme",
+    "change-me",
+    "change_me",
+    "example",
+    "password",
+    "testsecret",
+)
+_HOW_TO_GENERATE = (
+    'Generate one with: python -c "import secrets; ' 'print(secrets.token_urlsafe(48))"'
+)
+
+
+def check_secret_key_strength(key: str) -> None:
+    """
+    Raise ValueError if `key` is unfit to sign production tokens.
+
+    The messages never include the key, or anything about its length or
+    contents, because validation errors end up in the container logs.
+    """
+    if len(key) < MIN_SECRET_KEY_LENGTH:
+        raise ValueError(
+            f"SECRET_KEY must be at least {MIN_SECRET_KEY_LENGTH} characters "
+            f"in production. {_HOW_TO_GENERATE}"
+        )
+    lowered = key.lower()
+    if any(word in lowered for word in _PLACEHOLDER_WORDS):
+        raise ValueError(
+            "SECRET_KEY looks like a placeholder or example value, not a "
+            f"generated one. {_HOW_TO_GENERATE}"
+        )
+    if len(set(key)) < MIN_SECRET_KEY_DISTINCT_CHARS:
+        raise ValueError(
+            f"SECRET_KEY is too repetitive: it needs at least "
+            f"{MIN_SECRET_KEY_DISTINCT_CHARS} different characters. "
+            f"{_HOW_TO_GENERATE}"
+        )
+
 
 class Settings(BaseSettings):
     APP_NAME: str = "Modelpulse"
@@ -48,6 +95,10 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=True,
+        # A failed validation otherwise prints a snippet of the values it was
+        # given. Those include SECRET_KEY and the DATABASE_URL password, and
+        # this error goes straight to the container logs.
+        hide_input_in_errors=True,
     )
 
     @field_validator("SECRET_KEY", "DATABASE_URL", "REDIS_URL")
@@ -68,6 +119,7 @@ class Settings(BaseSettings):
                 raise ValueError("CELERY_BROKER_URL is required in production")
             if "*" in self.CORS_ORIGINS:
                 raise ValueError("CORS_ORIGINS must not contain '*' in production")
+            check_secret_key_strength(self.SECRET_KEY)
 
         return self
 

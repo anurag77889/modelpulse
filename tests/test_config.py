@@ -1,3 +1,5 @@
+import secrets
+
 import pytest
 from pydantic import ValidationError
 
@@ -36,9 +38,13 @@ def isolate_settings_environment(monkeypatch):
         monkeypatch.delenv(variable, raising=False)
 
 
+# Shaped like a real generated key (43 characters), so production tests
+# pass the SECRET_KEY strength guard unless they are testing it.
+STRONG_KEY = "pbwzDw91wYZHKr2LbzVFI08U2V5KSGsbZ7fwOf1R9b8"
+
 BASE_SETTINGS = {
     "ENVIRONMENT": "test",
-    "SECRET_KEY": "test-secret-key",
+    "SECRET_KEY": STRONG_KEY,
     "DATABASE_URL": (
         "postgresql+psycopg://postgres:postgres@localhost:5432/modelpulse_test"
     ),
@@ -205,3 +211,122 @@ def test_drift_min_scale_must_be_above_zero(value):
     """A zero floor would bring back the division-by-nothing blind spot."""
     with pytest.raises(ValidationError, match="DRIFT_MIN_SCALE"):
         make_settings(**BASE_SETTINGS, DRIFT_MIN_SCALE=value)
+
+
+def test_config_errors_do_not_echo_the_values_they_were_given():
+    """A failed guard is printed to the container logs. It must not repeat
+    SECRET_KEY, the database password or any other setting it was given."""
+    secret = "SECRET-VALUE-THAT-MUST-NOT-LEAK"
+    config = {
+        **BASE_SETTINGS,
+        "ENVIRONMENT": "production",
+        "CELERY_BROKER_URL": "redis://localhost:6379/1",
+        "DEBUG": True,  # makes a production guard fail
+        "SECRET_KEY": secret,
+        "DATABASE_URL": "postgresql+psycopg://app:DB-PASSWORD-MUST-NOT-LEAK@db/app",
+    }
+
+    with pytest.raises(ValidationError) as caught:
+        make_settings(**config)
+
+    message = str(caught.value)
+    assert "DEBUG must be False in production" in message  # still says why
+    assert "input_value" not in message
+    assert secret not in message
+    assert "DB-PASSWORD-MUST-NOT-LEAK" not in message
+
+
+def production(**overrides):
+    """Production settings that are valid in every way except what is overridden."""
+    return make_settings(
+        **{
+            **BASE_SETTINGS,
+            "ENVIRONMENT": "production",
+            "CELERY_BROKER_URL": "redis://localhost:6379/0",
+            **overrides,
+        }
+    )
+
+
+class TestProductionSecretKey:
+    def test_a_generated_key_is_accepted(self):
+        assert production(SECRET_KEY=STRONG_KEY).SECRET_KEY == STRONG_KEY
+
+    def test_what_the_documented_command_produces_is_accepted(self):
+        """The advice in the error message must itself pass the guard."""
+        for _ in range(100):
+            production(SECRET_KEY=secrets.token_urlsafe(48))
+
+    def test_exactly_32_characters_is_accepted(self):
+        key = STRONG_KEY[:32]
+        assert len(key) == 32
+        production(SECRET_KEY=key)
+
+    def test_31_characters_is_rejected(self):
+        with pytest.raises(ValidationError, match="at least 32 characters"):
+            production(SECRET_KEY=STRONG_KEY[:31])
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "YOUR_SECRET_KEY_HERE",  # the placeholder in .env.example
+            "testsecretkey",  # what CI uses
+            "test-secret-key",
+            "x",
+        ],
+    )
+    def test_short_keys_are_rejected(self, key):
+        with pytest.raises(ValidationError, match="SECRET_KEY"):
+            production(SECRET_KEY=key)
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "your-secret_KEY-change-me-please-x9q",  # template, long enough
+            "Your_Secret_Key_Replace_With_Random_77",
+            "xK9q2LmPASSWORDvRt1Yb6Wd3Fg5Js0Pa44tt",  # word, any capitals
+            "ChangeMe-ChangeMe-Z8x7Q6w5E4r3T2y1",
+            "this-is-an-EXAMPLE-key-4f8a2c91d3e7b0",
+        ],
+    )
+    def test_placeholder_words_are_rejected_even_when_long_enough(self, key):
+        assert len(key) >= 32
+        with pytest.raises(ValidationError, match="placeholder"):
+            production(SECRET_KEY=key)
+
+    @pytest.mark.parametrize(
+        "key",
+        ["a" * 40, "ab" * 20, "012345" * 8, "abcdefghi" * 5],  # 1, 2, 6, 9 kinds
+    )
+    def test_repetitive_keys_are_rejected(self, key):
+        with pytest.raises(ValidationError, match="too repetitive"):
+            production(SECRET_KEY=key)
+
+    def test_ten_different_characters_is_enough_variety(self):
+        production(SECRET_KEY="0123456789" * 4)
+
+    def test_the_error_explains_how_to_generate_a_key(self):
+        with pytest.raises(ValidationError, match="token_urlsafe"):
+            production(SECRET_KEY="short")
+
+    def test_the_error_never_contains_the_key(self):
+        weak = "WEAK-KEY-THAT-MUST-NOT-LEAK"  # 27 chars: too short
+        with pytest.raises(ValidationError) as caught:
+            production(SECRET_KEY=weak)
+
+        message = str(caught.value)
+        assert "SECRET_KEY must be at least 32" in message
+        assert weak not in message
+        assert "input_value" not in message
+
+    @pytest.mark.parametrize("environment", ["test", "development"])
+    def test_weak_keys_are_still_fine_outside_production(self, environment):
+        settings = make_settings(
+            **{**BASE_SETTINGS, "ENVIRONMENT": environment, "SECRET_KEY": "x"}
+        )
+        assert settings.SECRET_KEY == "x"
+
+    def test_other_production_guards_still_report_first(self):
+        """A weak key must not hide the more specific message about DEBUG."""
+        with pytest.raises(ValidationError, match="DEBUG must be False"):
+            production(SECRET_KEY="short", DEBUG=True)
