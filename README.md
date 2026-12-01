@@ -254,7 +254,9 @@ DRIFT_MIN_SCALE=0.01      # smallest normal wobble drift scoring assumes (0-1)
 ```
 
 Production mode refuses to start with `DEBUG=True`, `TESTING=True`, a missing
-Celery broker, or a wildcard CORS origin.
+Celery broker, a wildcard CORS origin, or a weak `SECRET_KEY` (under 32
+characters, a placeholder, or too repetitive). Generate a good one with
+`python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
 ## API Documentation
 
