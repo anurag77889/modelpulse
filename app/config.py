@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     # Number of reverse proxies in front of the app that append to
     # X-Forwarded-For (1 = the AWS ALB). 0 ignores the header entirely.
     TRUSTED_PROXY_COUNT: int = Field(default=1, ge=0)
+    # Smallest "normal wobble" drift scoring will assume, in confidence units
+    # (confidence runs 0-1). Without a floor a model that always answers the
+    # same value looks like it has no wobble at all, so no change could ever
+    # be noticed; with a tiny wobble, harmless differences look enormous.
+    # Must be above 0.
+    DRIFT_MIN_SCALE: float = Field(default=0.01, gt=0)
 
     model_config = SettingsConfigDict(
         env_file=".env",

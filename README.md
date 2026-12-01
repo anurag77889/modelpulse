@@ -250,6 +250,7 @@ CELERY_BROKER_URL=
 CELERY_RESULT_BACKEND=
 CORS_ORIGINS=[]          # JSON list, e.g. ["https://app.example.com"]
 TRUSTED_PROXY_COUNT=1    # proxies appending X-Forwarded-For (ALB = 1, none = 0)
+DRIFT_MIN_SCALE=0.01      # smallest normal wobble drift scoring assumes (0-1)
 ```
 
 Production mode refuses to start with `DEBUG=True`, `TESTING=True`, a missing
