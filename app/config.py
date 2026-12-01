@@ -48,6 +48,10 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=True,
+        # A failed validation otherwise prints a snippet of the values it was
+        # given. Those include SECRET_KEY and the DATABASE_URL password, and
+        # this error goes straight to the container logs.
+        hide_input_in_errors=True,
     )
 
     @field_validator("SECRET_KEY", "DATABASE_URL", "REDIS_URL")

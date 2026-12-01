@@ -205,3 +205,26 @@ def test_drift_min_scale_must_be_above_zero(value):
     """A zero floor would bring back the division-by-nothing blind spot."""
     with pytest.raises(ValidationError, match="DRIFT_MIN_SCALE"):
         make_settings(**BASE_SETTINGS, DRIFT_MIN_SCALE=value)
+
+
+def test_config_errors_do_not_echo_the_values_they_were_given():
+    """A failed guard is printed to the container logs. It must not repeat
+    SECRET_KEY, the database password or any other setting it was given."""
+    secret = "SECRET-VALUE-THAT-MUST-NOT-LEAK"
+    config = {
+        **BASE_SETTINGS,
+        "ENVIRONMENT": "production",
+        "CELERY_BROKER_URL": "redis://localhost:6379/1",
+        "DEBUG": True,  # makes a production guard fail
+        "SECRET_KEY": secret,
+        "DATABASE_URL": "postgresql+psycopg://app:DB-PASSWORD-MUST-NOT-LEAK@db/app",
+    }
+
+    with pytest.raises(ValidationError) as caught:
+        make_settings(**config)
+
+    message = str(caught.value)
+    assert "DEBUG must be False in production" in message  # still says why
+    assert "input_value" not in message
+    assert secret not in message
+    assert "DB-PASSWORD-MUST-NOT-LEAK" not in message
