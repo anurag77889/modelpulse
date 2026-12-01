@@ -1,32 +1,49 @@
 import logging
+import statistics
+from collections.abc import Sequence
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models.alert import Alert
 from app.models.ml_model import MLModel
 from app.models.prediction import Prediction
 
 logger = logging.getLogger(__name__)
 
+# How many earlier predictions describe "normal", and the fewest we need
+# before we trust that picture enough to score anything.
+BASELINE_WINDOW = 100
+MIN_BASELINE_SIZE = 10
+
+# The median absolute deviation (MAD) is a measure of wobble that one odd
+# result cannot distort. Multiplying by this makes it comparable to a standard
+# deviation for bell-shaped data, so "2 wobbles away" keeps its usual meaning.
+_MAD_TO_STD = 1.4826
+
 
 def _compute_drift_score(
     current_value: float,
-    baseline_mean: float,
-    baseline_std: float,
+    baseline_center: float,
+    baseline_scale: float,
 ) -> float:
     """
-    Compute a normalised drift score using Z-score method.
+    Score how unusual `current_value` is, from 0 (typical) to 1 (extreme).
 
-    Z-score = |current - baseline_mean| / baseline_std
+    z = |current - center| / scale says how many "normal wobbles" away the
+    value is. The score is z / (z + 2), which squeezes z into 0-1:
 
-    We normalise it to a 0–1 range using a sigmoid-like compression.
-    Score close to 0 = stable. Score close to 1 = high drift.
+        z=1 -> 0.33   z=2 -> 0.50   z=3 -> 0.60   z=5 -> 0.71   z=10 -> 0.83
+
+    The wobble is never allowed below settings.DRIFT_MIN_SCALE. Without that
+    floor, a model whose results never vary has a wobble of exactly 0, there
+    is nothing to compare against, and every change would score 0. A tiny but
+    non-zero wobble has the opposite problem: harmless differences would look
+    enormous.
     """
-    if baseline_std == 0:
-        return 0.0
-    z_score = abs(current_value - baseline_mean) / baseline_std
-    # Compress z_score to 0–1 range (z=3 maps to ~0.75, z=5 maps to ~0.91)
+    scale = max(baseline_scale, settings.DRIFT_MIN_SCALE)
+    z_score = abs(current_value - baseline_center) / scale
     drift = z_score / (z_score + 2)
     return round(min(drift, 1.0), 4)
 
@@ -53,38 +70,40 @@ def _prior_predictions_filter(prediction: Prediction):
     )
 
 
-def _get_baseline_stats(
+def _recent_confidences(
     db: Session,
     prediction: Prediction,
-    window: int = 100,
-) -> tuple[float, float]:
+    window: int = BASELINE_WINDOW,
+) -> list[float]:
     """
-    Compute baseline mean and std of confidence scores from the last
-    `window` predictions logged before `prediction`.
-
-    This is our reference distribution for drift comparison.
+    The confidence scores of the `window` predictions logged just before
+    `prediction`, newest first. Ties on created_at are broken by id so the
+    same prediction always gets the same window.
     """
-    recent = (
-        db.query(Prediction.confidence_score.label("confidence"))
+    rows = (
+        db.query(Prediction.confidence_score)
         .filter(_prior_predictions_filter(prediction))
-        .order_by(Prediction.created_at.desc())
+        .order_by(Prediction.created_at.desc(), Prediction.id.desc())
         .limit(window)
-        .subquery()
+        .all()
     )
+    return [row[0] for row in rows]
 
-    result = db.query(
-        func.avg(recent.c.confidence).label("mean"),
-        func.avg(recent.c.confidence * recent.c.confidence).label("mean_sq"),
-    ).one()
 
-    mean = result.mean or 0.0
-    mean_sq = result.mean_sq or 0.0
+def _baseline_from_values(values: Sequence[float]) -> tuple[float, float]:
+    """
+    Describe "normal" as (center, wobble) from recent confidence scores,
+    using the middle value (median) and the median absolute deviation
+    instead of the average and standard deviation.
 
-    # std = sqrt(E[X²] - E[X]²)
-    variance = max(mean_sq - (mean**2), 0)
-    std = variance**0.5
-
-    return mean, std
+    An average is dragged around by extreme values: a single old result of
+    0.10 among a hundred results near 0.90 inflates the standard deviation,
+    which then makes real problems look small for the next 100 predictions.
+    The median ignores such outliers. Needs at least one value.
+    """
+    center = statistics.median(values)
+    mad = statistics.median([abs(value - center) for value in values])
+    return center, mad * _MAD_TO_STD
 
 
 def _create_drift_alert(
@@ -135,9 +154,10 @@ def run_drift_detection(
 
     Steps:
     1. Load the prediction
-    2. Check we have enough history (min 10 predictions for baseline)
-    3. Compute baseline stats from recent predictions
-    4. Compute drift score for this prediction
+    2. Fetch the confidence of up to 100 earlier predictions; with fewer
+       than 10 there is no trustworthy picture of "normal", so skip
+    3. Work out what is normal (middle value and typical wobble)
+    4. Score how far this prediction is from normal
     5. Update prediction.drift_score in DB
     6. Fire alert if drift > threshold
     """
@@ -155,27 +175,22 @@ def run_drift_detection(
         if not model:
             return
 
-        # Need at least 10 prior predictions to establish a baseline
-        prior_count = (
-            db.query(func.count(Prediction.id))
-            .filter(_prior_predictions_filter(prediction))
-            .scalar()
-        )
+        recent = _recent_confidences(db, prediction)
 
-        if prior_count < 10:
+        if len(recent) < MIN_BASELINE_SIZE:
             logger.info(
-                f"[DriftDetector] model_id={model_id} — only {prior_count} "
-                f"prior predictions, need 10 to establish baseline. Skipping."
+                f"[DriftDetector] model_id={model_id} — only {len(recent)} "
+                f"prior predictions, need {MIN_BASELINE_SIZE} to establish "
+                f"baseline. Skipping."
             )
             return
 
-        # Compute baseline from last 100 predictions
-        baseline_mean, baseline_std = _get_baseline_stats(db, prediction)
+        center, scale = _baseline_from_values(recent)
 
         drift_score = _compute_drift_score(
             current_value=prediction.confidence_score,
-            baseline_mean=baseline_mean,
-            baseline_std=baseline_std,
+            baseline_center=center,
+            baseline_scale=scale,
         )
 
         # Persist the drift score on the prediction
