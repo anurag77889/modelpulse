@@ -16,6 +16,7 @@ SETTINGS_ENV_VARS = (
     "DATABASE_URL",
     "REDIS_URL",
     "REDIS_CACHE_TTL_SECONDS",
+    "REDIS_TIMEOUT_SECONDS",
     "CELERY_BROKER_URL",
     "CELERY_RESULT_BACKEND",
     "CELERY_TASK_SERIALIZER",
@@ -330,3 +331,19 @@ class TestProductionSecretKey:
         """A weak key must not hide the more specific message about DEBUG."""
         with pytest.raises(ValidationError, match="DEBUG must be False"):
             production(SECRET_KEY="short", DEBUG=True)
+
+
+def test_redis_timeout_defaults_to_two_seconds():
+    assert make_settings(**BASE_SETTINGS).REDIS_TIMEOUT_SECONDS == 2.0
+
+
+def test_redis_timeout_can_be_set():
+    settings = make_settings(**BASE_SETTINGS, REDIS_TIMEOUT_SECONDS=0.5)
+    assert settings.REDIS_TIMEOUT_SECONDS == 0.5
+
+
+@pytest.mark.parametrize("value", [0, -1, -0.5])
+def test_redis_timeout_must_be_above_zero(value):
+    """0 would mean "no limit" to some clients, the exact hang this prevents."""
+    with pytest.raises(ValidationError, match="REDIS_TIMEOUT_SECONDS"):
+        make_settings(**BASE_SETTINGS, REDIS_TIMEOUT_SECONDS=value)

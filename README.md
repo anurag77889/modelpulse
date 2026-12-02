@@ -246,6 +246,7 @@ JWT_AUDIENCE=modelpulse-api
 DATABASE_URL=
 REDIS_URL=
 REDIS_CACHE_TTL_SECONDS=
+REDIS_TIMEOUT_SECONDS=2   # give up on a silent Redis after this long (must be > 0)
 CELERY_BROKER_URL=
 CELERY_RESULT_BACKEND=
 CORS_ORIGINS=[]          # JSON list, e.g. ["https://app.example.com"]
