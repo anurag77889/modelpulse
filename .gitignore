@@ -32,4 +32,4 @@ htmlcov/
 # IDE
 .vscode/
 .idea/
-*.swpnode_modules/
+*.swp
