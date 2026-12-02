@@ -325,3 +325,35 @@ class TestPasswordLength:
         assert self._register(client, shared + "AAAA").status_code == 422
         assert self._register(client, shared + "BBBB").status_code == 422
 
+
+class TestLoginPasswordLength:
+    """Login applies the same ceiling as registration: no real password is
+    longer, so an oversized one is refused before any hashing happens."""
+
+    def _login(self, client: TestClient, password: str):
+        return client.post(
+            "/auth/login",
+            json={"email": "login-len@example.com", "password": password},
+        )
+
+    def test_72_byte_password_can_still_log_in(self, client: TestClient):
+        client.post(
+            "/auth/register",
+            json={
+                "email": "login-len@example.com",
+                "username": "loginlen",
+                "password": "a" * 72,
+            },
+        )
+        assert self._login(client, "a" * 72).status_code == 200
+
+    def test_73_bytes_is_rejected(self, client: TestClient):
+        response = self._login(client, "a" * 73)
+        assert response.status_code == 422
+        assert "72 bytes" in response.json()["detail"][0]["msg"]
+
+    def test_huge_password_is_rejected(self, client: TestClient):
+        assert self._login(client, "a" * 1_000_000).status_code == 422
+
+    def test_multibyte_over_limit_is_rejected(self, client: TestClient):
+        assert self._login(client, "é" * 37).status_code == 422
