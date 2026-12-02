@@ -148,7 +148,7 @@ class TestGetMe:
 
     def test_get_me_no_token(self, client: TestClient):
         response = client.get("/auth/me")
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_get_me_invalid_token(self, client: TestClient):
         response = client.get(
@@ -158,7 +158,7 @@ class TestGetMe:
 
     def test_get_me_invalid_authorization_header(self, client: TestClient):
         response = client.get("/auth/me", headers={"Authorization": "invalidtoken"})
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_get_me_expired_token(self, client: TestClient, registered_user: dict):
 
@@ -324,3 +324,4 @@ class TestPasswordLength:
         shared = "x" * 72
         assert self._register(client, shared + "AAAA").status_code == 422
         assert self._register(client, shared + "BBBB").status_code == 422
+

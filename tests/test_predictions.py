@@ -55,7 +55,7 @@ class TestLogPrediction:
                 "prediction_output": {"y": 0},
             },
         )
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_log_prediction_invalid_confidence(
         self,
@@ -263,7 +263,7 @@ class TestListPredictions:
         response = client.get(
             f"/models/{model_id}/predictions/",
         )
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_list_predictions_empty(
         self,

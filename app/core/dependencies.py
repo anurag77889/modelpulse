@@ -16,8 +16,10 @@ from app.database import get_db
 from app.models.oauth_client import OAuthClient
 from app.models.user import User
 
-# Extracts Bearer token from the Authorization header
-bearer_scheme = HTTPBearer()
+# Extracts the Bearer token from the Authorization header. auto_error is off
+# because HTTPBearer's own failure is a 403; a missing or malformed credential
+# is an authentication failure and must be a 401 with WWW-Authenticate.
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 @dataclass(frozen=True)
@@ -35,7 +37,7 @@ class AuthContext:
 
 
 def get_auth_context(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> AuthContext:
     """
@@ -44,6 +46,9 @@ def get_auth_context(
     takes effect immediately instead of when its token expires.
     Raises 401 if the token is missing, invalid, expired, or revoked.
     """
+    if credentials is None:
+        raise CredentialsException
+
     payload = decode_access_token(credentials.credentials)
     if payload is None:
         raise CredentialsException

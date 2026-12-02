@@ -66,7 +66,7 @@ class TestListAlerts:
         response = client.get(
             f"/models/{model_id}/alerts/",
         )
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_filter_by_severity(
         self,
@@ -146,7 +146,7 @@ class TestResolveAlert:
             f"/models/{model_id}/alerts/{alert_id}/resolve",
         )
 
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_resolve_alert_not_found(
         self, client: TestClient, registered_model: dict, auth_headers: dict

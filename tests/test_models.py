@@ -33,7 +33,7 @@ class TestCreateModel:
                 "model_type": "regression",
             },
         )
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_create_model_missing_required_fields(
         self, client: TestClient, auth_headers: dict
@@ -218,7 +218,7 @@ class TestUpdateModel:
     ):
         model_id = registered_model["id"]
         response = client.patch(f"/models/{model_id}")
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_update_model_invalid_status(
         self,
@@ -336,7 +336,7 @@ class TestDeleteModel:
     ):
         model_id = registered_model["id"]
         response = client.delete(f"/models/{model_id}")
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_delete_other_users_model_returns_404(
         self,
