@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ForbiddenException, NotFoundException
+from app.core.exceptions import NotFoundException
 from app.models.alert import Alert
 from app.models.ml_model import MLModel
 from app.utils.cache import invalidate_model_summary_cache
@@ -15,13 +15,12 @@ logger = logging.getLogger(__name__)
 def _assert_model_ownership(db: Session, model_id: int, user_id: int) -> MLModel:
     """
     Verify the model exists and belongs to the user.
-    Returns the model if valid, raises otherwise.
+    Returns the model if valid. Raises 404 whether the model is missing or
+    owned by someone else, so callers can't probe which ids exist.
     """
     model = db.query(MLModel).filter(MLModel.id == model_id).first()
-    if not model:
+    if not model or model.owner_id != user_id:
         raise NotFoundException
-    if model.owner_id != user_id:
-        raise ForbiddenException
     return model
 
 

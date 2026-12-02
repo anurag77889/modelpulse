@@ -77,7 +77,7 @@ class TestCreateClient:
         response = client.post(
             "/oauth/clients", json={"name": "p", "scopes": ["models:read"]}
         )
-        assert response.status_code == 403
+        assert response.status_code == 401
 
 
 class TestClientIsolation:

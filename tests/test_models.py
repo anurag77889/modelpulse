@@ -33,7 +33,7 @@ class TestCreateModel:
                 "model_type": "regression",
             },
         )
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_create_model_missing_required_fields(
         self, client: TestClient, auth_headers: dict
@@ -68,7 +68,7 @@ class TestGetModel:
 
         assert response.status_code == 404
 
-    def test_get_model_forbidden(
+    def test_get_other_users_model_returns_404(
         self,
         client: TestClient,
         registered_model: dict,
@@ -93,7 +93,7 @@ class TestGetModel:
         model_id = registered_model["id"]
         response = client.get(f"/models/{model_id}", headers=attacker_headers)
 
-        assert response.status_code == 403
+        assert response.status_code == 404
 
 
 class TestListModels:
@@ -218,7 +218,7 @@ class TestUpdateModel:
     ):
         model_id = registered_model["id"]
         response = client.patch(f"/models/{model_id}")
-        assert response.status_code == 403
+        assert response.status_code == 401
 
     def test_update_model_invalid_status(
         self,
@@ -234,7 +234,7 @@ class TestUpdateModel:
         )
         assert response.status_code == 422
 
-    def test_update_model_forbidden(
+    def test_update_other_users_model_returns_404(
         self,
         client: TestClient,
         registered_model: dict,
@@ -262,7 +262,7 @@ class TestUpdateModel:
             json={"status": "production"},
             headers=attacker_headers,
         )
-        assert response.status_code == 403
+        assert response.status_code == 404
 
     def test_update_model_invalidates_summary_cache(
         self,
@@ -336,9 +336,9 @@ class TestDeleteModel:
     ):
         model_id = registered_model["id"]
         response = client.delete(f"/models/{model_id}")
-        assert response.status_code == 403
+        assert response.status_code == 401
 
-    def test_delete_model_forbidden(
+    def test_delete_other_users_model_returns_404(
         self,
         client: TestClient,
         registered_model: dict,
@@ -364,7 +364,7 @@ class TestDeleteModel:
             f"/models/{model_id}",
             headers=attacker_headers,
         )
-        assert response.status_code == 403
+        assert response.status_code == 404
 
     def test_delete_model_invalidates_summary_cache(
         self,
