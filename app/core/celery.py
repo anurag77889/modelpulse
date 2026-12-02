@@ -10,5 +10,15 @@ celery_app.conf.update(
     task_serializer=settings.CELERY_TASK_SERIALIZER,
     accept_content=settings.CELERY_ACCEPT_CONTENT,
     result_serializer=settings.CELERY_RESULT_SERIALIZER,
+    # Queueing a prediction's background job happens inside the request. A
+    # broker that stops answering must fail fast so the request can finish
+    # (the caller already treats a failed enqueue as non-fatal).
+    broker_connection_timeout=settings.REDIS_TIMEOUT_SECONDS,
+    broker_transport_options={
+        "socket_connect_timeout": settings.REDIS_TIMEOUT_SECONDS,
+        "socket_timeout": settings.REDIS_TIMEOUT_SECONDS,
+    },
+    redis_socket_connect_timeout=settings.REDIS_TIMEOUT_SECONDS,
+    redis_socket_timeout=settings.REDIS_TIMEOUT_SECONDS,
     include=("app.tasks.prediction_tasks",),
 )

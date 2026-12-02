@@ -73,6 +73,14 @@ class Settings(BaseSettings):
     DATABASE_URL: str
     REDIS_URL: str
     REDIS_CACHE_TTL_SECONDS: int = 300
+    # How long any Redis call (connecting or waiting for a reply) may take
+    # before it fails. A Redis that stops answering, rather than refusing
+    # connections, otherwise holds up every request that touches it: Celery's
+    # broker has no limit at all (queueing a prediction's job hangs forever)
+    # and redis-py's own default is 5 seconds, which can change between
+    # versions. The cache, rate limiter and task queue all fall back when a
+    # call errors, but only if it errors in reasonable time. Must be above 0.
+    REDIS_TIMEOUT_SECONDS: float = Field(default=2.0, gt=0)
     CELERY_BROKER_URL: str = ""
     CELERY_RESULT_BACKEND: str = ""
     CELERY_TASK_SERIALIZER: str = "json"

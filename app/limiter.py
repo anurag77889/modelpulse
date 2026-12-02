@@ -31,6 +31,13 @@ limiter = Limiter(
     # Shared storage so limits hold across workers/processes,
     # with in-memory fallback if Redis is briefly unavailable.
     storage_uri=settings.REDIS_URL,
+    # Fail fast on a Redis that stops answering: the fallbacks below only run
+    # once a call actually fails. Explicit, so it doesn't depend on the
+    # client library's default.
+    storage_options={
+        "socket_connect_timeout": settings.REDIS_TIMEOUT_SECONDS,
+        "socket_timeout": settings.REDIS_TIMEOUT_SECONDS,
+    },
     swallow_errors=True,
     in_memory_fallback_enabled=True,
 )
