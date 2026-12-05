@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -12,6 +12,13 @@ if TYPE_CHECKING:
 
 class Prediction(Base):
     __tablename__ = "predictions"
+    __table_args__ = (
+        # Every read is "this model's rows, newest first". Read backwards, this
+        # also serves ORDER BY created_at DESC, id DESC (the drift baseline).
+        Index(
+            "ix_predictions_ml_model_id_created_at", "ml_model_id", "created_at", "id"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
 
@@ -39,7 +46,13 @@ class Prediction(Base):
 
     # Foreign key
     ml_model_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("ml_models.id"), nullable=False, index=True
+        Integer,
+        ForeignKey("ml_models.id", ondelete="CASCADE"),
+        nullable=False,
+        # Kept alongside the composite on purpose: counting one model's rows
+        # is an index-only scan of this narrow index, but a table scan
+        # (about 4x slower on a 200k-row model) with only the wide composite.
+        index=True,
     )
 
     # Relationships
