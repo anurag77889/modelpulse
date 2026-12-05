@@ -1,7 +1,16 @@
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -12,6 +21,10 @@ if TYPE_CHECKING:
 
 class Alert(Base):
     __tablename__ = "alerts"
+    __table_args__ = (
+        # "This model's alerts, newest first"; the prefix covers the foreign key.
+        Index("ix_alerts_ml_model_id_created_at", "ml_model_id", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
 
@@ -39,7 +52,7 @@ class Alert(Base):
 
     # Foreign key
     ml_model_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("ml_models.id"), nullable=False, index=True
+        Integer, ForeignKey("ml_models.id", ondelete="CASCADE"), nullable=False
     )
 
     # Relationships

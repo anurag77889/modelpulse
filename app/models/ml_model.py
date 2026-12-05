@@ -46,8 +46,16 @@ class MLModel(Base):
     # Relationships
     owner: Mapped["User"] = relationship("User", back_populates="ml_models")
     predictions: Mapped[list["Prediction"]] = relationship(
-        "Prediction", back_populates="ml_model", cascade="all, delete-orphan"
+        "Prediction",
+        back_populates="ml_model",
+        cascade="all, delete-orphan",
+        # The database deletes the rows (ON DELETE CASCADE); don't load them
+        # all into memory first just to delete them one batch at a time.
+        passive_deletes=True,
     )
     alerts: Mapped[list["Alert"]] = relationship(
-        "Alert", back_populates="ml_model", cascade="all, delete-orphan"
+        "Alert",
+        back_populates="ml_model",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
