@@ -10,6 +10,8 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -24,6 +26,17 @@ class Alert(Base):
     __table_args__ = (
         # "This model's alerts, newest first"; the prefix covers the foreign key.
         Index("ix_alerts_ml_model_id_created_at", "ml_model_id", "created_at"),
+        # One OPEN alert of each type per model. A model that keeps drifting
+        # grows that alert (see occurrence_count) instead of creating a new
+        # one per prediction. Resolved alerts are history and may repeat. The
+        # database enforces it, so two workers racing cannot both open one.
+        Index(
+            "uq_alerts_one_open_per_model_and_type",
+            "ml_model_id",
+            "alert_type",
+            unique=True,
+            postgresql_where=text("is_resolved = false"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
@@ -39,6 +52,20 @@ class Alert(Base):
 
     # The metric value that triggered this alert
     triggered_value: Mapped[float] = mapped_column(Float, nullable=True)
+
+    # How many times the problem has been seen while this alert was open, and
+    # when it was last seen. created_at stays the time it first appeared.
+    # The server defaults let a rolling deploy's older tasks keep inserting
+    # alerts while this column set is being added.
+    occurrence_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+    last_triggered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
 
     # Whether the alert has been acknowledged
     is_resolved: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from fastapi.testclient import TestClient
 
 from app.core.redis import redis_client
@@ -6,8 +8,13 @@ from app.utils.cache import model_summary_cache_key
 from tests.conftest import TestingSessionLocal
 
 
-def _seed_alert(model_id: int, alert_type: str, severity: str) -> None:
-    """Directly insert an alert into the test DB — bypasses background tasks."""
+def _seed_alert(
+    model_id: int, alert_type: str, severity: str, resolved: bool = False
+) -> None:
+    """Directly insert an alert into the test DB — bypasses background tasks.
+
+    A model can have only one OPEN alert of each type, so a test that needs
+    several of the same type seeds the older ones as resolved history."""
     db = TestingSessionLocal()
     try:
         alert = Alert(
@@ -16,6 +23,8 @@ def _seed_alert(model_id: int, alert_type: str, severity: str) -> None:
             severity=severity,
             triggered_value=0.8,
             ml_model_id=model_id,
+            is_resolved=resolved,
+            resolved_at=datetime.now(UTC) if resolved else None,
         )
         db.add(alert)
         db.commit()
@@ -321,7 +330,7 @@ class TestAlertStats:
         auth_headers: dict,
     ):
         model_id = registered_model["id"]
-        _seed_alert(model_id, "drift_detected", "high")
+        _seed_alert(model_id, "drift_detected", "high", resolved=True)
         _seed_alert(model_id, "drift_detected", "critical")
         _seed_alert(model_id, "low_confidence", "medium")
 
@@ -332,7 +341,8 @@ class TestAlertStats:
         assert response.status_code == 200
         body = response.json()
         assert body["total_alerts"] == 3
-        assert body["unresolved_alerts"] == 3
+        assert body["unresolved_alerts"] == 2
+        assert body["resolved_alerts"] == 1
         assert body["by_severity"]["high"] == 1
         assert body["by_severity"]["critical"] == 1
         assert body["by_type"]["drift_detected"] == 2

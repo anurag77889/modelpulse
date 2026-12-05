@@ -9,7 +9,7 @@ class MLModelCreate(BaseModel):
     version: str = Field(..., max_length=50)
     description: Optional[str] = None
     model_type: str = Field(..., description="e.g. classification, regression, nlp")
-    drift_threshold: float = Field(default=0.05, ge=0.0, le=1.0)
+    drift_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
 class MLModelUpdate(BaseModel):
