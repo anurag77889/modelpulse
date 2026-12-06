@@ -46,8 +46,8 @@ def _fill(db, model_id: int, predictions: int, alerts: int) -> None:
     db.execute(
         text(
             "INSERT INTO alerts (alert_type, message, severity, is_resolved, "
-            "created_at, ml_model_id) SELECT 'drift_detected', 'x', 'high', "
-            "false, now() - (g * interval '1 second'), :m "
+            "resolved_at, created_at, ml_model_id) SELECT 'drift_detected', 'x', "
+            "'high', true, now(), now() - (g * interval '1 second'), :m "
             "FROM generate_series(1, :n) g"
         ),
         {"m": model_id, "n": alerts},

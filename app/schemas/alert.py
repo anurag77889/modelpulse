@@ -20,6 +20,10 @@ class AlertResponse(BaseModel):
     message: str
     severity: str
     triggered_value: Optional[float]
+    # How many times the problem was seen while this alert was open, and when
+    # it was last seen. created_at is when it first appeared.
+    occurrence_count: int
+    last_triggered_at: datetime
     is_resolved: bool
     created_at: datetime
     resolved_at: Optional[datetime]

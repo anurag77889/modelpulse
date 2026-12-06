@@ -26,8 +26,11 @@ class MLModel(Base):
     # e.g. "production", "staging", "retired"
     status: Mapped[str] = mapped_column(String(50), default="staging")
 
-    # Drift threshold — alert when drift score exceeds this
-    drift_threshold: Mapped[float] = mapped_column(Float, default=0.05)
+    # Drift threshold: alert when the drift score exceeds this. Scores run 0-1
+    # and 0.5 means "two normal wobbles away" (the 'high' severity line).
+    # The old default of 0.05 is a tenth of one wobble, so almost every
+    # ordinary prediction raised an alert.
+    drift_threshold: Mapped[float] = mapped_column(Float, default=0.5)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)

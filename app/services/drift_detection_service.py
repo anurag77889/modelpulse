@@ -1,8 +1,10 @@
 import logging
 import statistics
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, case, func, or_
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -106,24 +108,50 @@ def _baseline_from_values(values: Sequence[float]) -> tuple[float, float]:
     return center, mad * _MAD_TO_STD
 
 
-def _create_drift_alert(
+# Worst last. An open alert's severity only ever moves up this list.
+_SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+def _severity_for(drift_score: float) -> str:
+    if drift_score >= 0.75:
+        return "critical"
+    if drift_score >= 0.5:
+        return "high"
+    if drift_score >= 0.25:
+        return "medium"
+    return "low"
+
+
+def _severity_rank(column):
+    """SQL expression turning a severity column into its rank (low=1 .. 4)."""
+    return case(
+        *[(column == name, rank) for name, rank in _SEVERITY_RANK.items()],
+        else_=0,
+    )
+
+
+def record_drift_alert(
     db: Session,
     model: MLModel,
     prediction_id: int,
     drift_score: float,
 ) -> None:
-    """Create an alert when drift exceeds the model's threshold."""
-    severity = "medium"
-    if drift_score >= 0.75:
-        severity = "critical"
-    elif drift_score >= 0.5:
-        severity = "high"
-    elif drift_score >= 0.25:
-        severity = "medium"
-    else:
-        severity = "low"
+    """
+    Raise the model's drift alert, or add to the one that is already open.
 
-    alert = Alert(
+    A model that keeps drifting has one open alert that grows (how many
+    times, when last, how bad), not a new alert for every prediction. When
+    someone resolves it, drift that carries on opens a fresh one.
+
+    This is one INSERT ... ON CONFLICT statement against a partial unique
+    index (one open alert per model and type), so it is atomic: two workers
+    scoring predictions at the same moment cannot both open an alert, and
+    neither update is lost.
+    """
+    now = datetime.now(UTC)
+    severity = _severity_for(drift_score)
+
+    insert_alert = insert(Alert).values(
         alert_type="drift_detected",
         message=(
             f"Drift detected on model '{model.name}' v{model.version}. "
@@ -134,13 +162,44 @@ def _create_drift_alert(
         severity=severity,
         triggered_value=drift_score,
         ml_model_id=model.id,
+        occurrence_count=1,
+        last_triggered_at=now,
+        created_at=now,
+        is_resolved=False,
     )
-    db.add(alert)
+    new = insert_alert.excluded
+    upsert = insert_alert.on_conflict_do_update(
+        index_elements=[Alert.ml_model_id, Alert.alert_type],
+        index_where=Alert.is_resolved == False,  # noqa: E712
+        set_={
+            "occurrence_count": Alert.occurrence_count + 1,
+            "last_triggered_at": new.last_triggered_at,
+            "triggered_value": func.greatest(
+                Alert.triggered_value, new.triggered_value
+            ),
+            "severity": case(
+                (
+                    _severity_rank(new.severity) > _severity_rank(Alert.severity),
+                    new.severity,
+                ),
+                else_=Alert.severity,
+            ),
+        },
+    ).returning(Alert.occurrence_count)
+
+    occurrences = db.execute(upsert).scalar_one()
     db.commit()
-    logger.warning(
-        f"[DriftAlert] model_id={model.id} prediction_id={prediction_id} "
-        f"drift={drift_score} severity={severity}"
-    )
+
+    if occurrences == 1:
+        logger.warning(
+            f"[DriftAlert] opened model_id={model.id} "
+            f"prediction_id={prediction_id} drift={drift_score} severity={severity}"
+        )
+    else:
+        logger.info(
+            f"[DriftAlert] model_id={model.id} prediction_id={prediction_id} "
+            f"drift={drift_score} added to open alert (seen {occurrences}x)"
+        )
 
 
 def run_drift_detection(
@@ -204,7 +263,7 @@ def run_drift_detection(
 
         # Fire alert if drift exceeds model's configured threshold
         if drift_score > model.drift_threshold:
-            _create_drift_alert(db, model, prediction_id, drift_score)
+            record_drift_alert(db, model, prediction_id, drift_score)
 
     except Exception:
         db.rollback()

@@ -77,6 +77,9 @@ Machine learning models often degrade after deployment due to data drift and cha
 ### 🚨 Alert Management
 
 - Automatic alert generation for model events
+- One open drift alert per model: while drift continues the alert grows
+  (`occurrence_count`, `last_triggered_at`, worst `severity`) instead of a new
+  alert per prediction; resolving it lets a new one open
 - List alerts with pagination
 - Resolve alerts
 - Track alert severity and status
