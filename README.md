@@ -120,7 +120,9 @@ Machine learning models often degrade after deployment due to data drift and cha
 - Background drift detection
 - Automatic alert generation
 - Automatic Redis cache invalidation
-- Automatic retry with exponential backoff
+- Automatic retry with exponential backoff, for transient database errors only (bugs fail fast)
+- Each prediction records `processed_at`; score and alert are saved in one transaction, so a retry never double-counts
+- A sweeper (run by `celery beat`, every 5 minutes) re-queues predictions whose job was lost, up to 5 times, then logs an error. Run exactly one beat process.
 
 ---
 

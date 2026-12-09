@@ -46,6 +46,27 @@ services:
       api:
         condition: service_started
 
+  beat:
+    build: .
+    container_name: celery-beat
+    restart: unless-stopped
+
+    # Schedules the sweeper that re-queues lost prediction jobs. Run exactly
+    # one of these: two would queue every sweep twice.
+    command: celery -A app.core.celery beat --loglevel=info
+
+    environment:
+      MIGRATE_ON_STARTUP: "false"
+
+    env_file:
+      - .env
+
+    depends_on:
+      redis:
+        condition: service_healthy
+      worker:
+        condition: service_started
+
   postgres:
     image: postgres:16
 

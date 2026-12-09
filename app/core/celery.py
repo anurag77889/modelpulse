@@ -21,4 +21,11 @@ celery_app.conf.update(
     redis_socket_connect_timeout=settings.REDIS_TIMEOUT_SECONDS,
     redis_socket_timeout=settings.REDIS_TIMEOUT_SECONDS,
     include=("app.tasks.prediction_tasks",),
+    # Needs a `celery beat` process running to take effect.
+    beat_schedule={
+        "sweep-unprocessed-predictions": {
+            "task": "sweep_unprocessed_predictions",
+            "schedule": 300.0,  # every 5 minutes
+        },
+    },
 )

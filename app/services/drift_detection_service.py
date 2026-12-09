@@ -135,6 +135,7 @@ def record_drift_alert(
     model: MLModel,
     prediction_id: int,
     drift_score: float,
+    commit: bool = True,
 ) -> None:
     """
     Raise the model's drift alert, or add to the one that is already open.
@@ -147,6 +148,9 @@ def record_drift_alert(
     index (one open alert per model and type), so it is atomic: two workers
     scoring predictions at the same moment cannot both open an alert, and
     neither update is lost.
+
+    Pass commit=False to make the alert part of a larger transaction (the
+    caller commits).
     """
     now = datetime.now(UTC)
     severity = _severity_for(drift_score)
@@ -188,7 +192,8 @@ def record_drift_alert(
     ).returning(Alert.occurrence_count)
 
     occurrences = db.execute(upsert).scalar_one()
-    db.commit()
+    if commit:
+        db.commit()
 
     if occurrences == 1:
         logger.warning(
@@ -223,11 +228,29 @@ def run_drift_detection(
     try:
         prediction = db.query(Prediction).filter(Prediction.id == prediction_id).first()
 
-        if not prediction or prediction.confidence_score is None:
+        if not prediction:
+            return
+
+        if prediction.processed_at is not None:
+            # A retry or a duplicate delivery of work that is already done.
+            # Doing it again would count the same prediction twice.
+            logger.info(
+                f"[DriftDetector] Prediction {prediction_id} already processed."
+            )
+            return
+
+        # From here on, every way out marks the prediction processed in the
+        # same transaction as its score and alert: either all of it is saved
+        # or none of it is, so a retry can never double-count.
+        now = datetime.now(UTC)
+
+        if prediction.confidence_score is None:
             logger.info(
                 f"[DriftDetector] Skipping prediction {prediction_id} "
                 f"— no confidence score."
             )
+            prediction.processed_at = now
+            db.commit()
             return
 
         model = db.query(MLModel).filter(MLModel.id == model_id).first()
@@ -242,6 +265,8 @@ def run_drift_detection(
                 f"prior predictions, need {MIN_BASELINE_SIZE} to establish "
                 f"baseline. Skipping."
             )
+            prediction.processed_at = now
+            db.commit()
             return
 
         center, scale = _baseline_from_values(recent)
@@ -252,18 +277,19 @@ def run_drift_detection(
             baseline_scale=scale,
         )
 
-        # Persist the drift score on the prediction
         prediction.drift_score = drift_score
-        db.commit()
+        prediction.processed_at = now
 
         logger.info(
             f"[DriftDetector] pred_id={prediction_id} "
             f"drift_score={drift_score} threshold={model.drift_threshold}"
         )
 
-        # Fire alert if drift exceeds model's configured threshold
+        # Fire alert if drift exceeds model's configured threshold. The alert
+        # and the score are committed together.
         if drift_score > model.drift_threshold:
-            record_drift_alert(db, model, prediction_id, drift_score)
+            record_drift_alert(db, model, prediction_id, drift_score, commit=False)
+        db.commit()
 
     except Exception:
         db.rollback()
