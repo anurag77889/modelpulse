@@ -226,7 +226,20 @@ def run_drift_detection(
     6. Fire alert if drift > threshold
     """
     try:
-        prediction = db.query(Prediction).filter(Prediction.id == prediction_id).first()
+        # Lock this prediction's row until we commit or roll back. If a second
+        # worker gets the same prediction at the same moment (a slow job the
+        # sweeper re-queued, a duplicate delivery), it waits here, then sees
+        # processed_at already set and walks away. Without the lock both would
+        # read "not processed yet" and both would count it.
+        # populate_existing makes sure we read the row as it is now, not a
+        # copy this session loaded earlier.
+        prediction = (
+            db.query(Prediction)
+            .filter(Prediction.id == prediction_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
 
         if not prediction:
             return
@@ -237,6 +250,7 @@ def run_drift_detection(
             logger.info(
                 f"[DriftDetector] Prediction {prediction_id} already processed."
             )
+            db.rollback()  # nothing to save; release the row lock
             return
 
         # From here on, every way out marks the prediction processed in the
@@ -255,6 +269,7 @@ def run_drift_detection(
 
         model = db.query(MLModel).filter(MLModel.id == model_id).first()
         if not model:
+            db.rollback()
             return
 
         recent = _recent_confidences(db, prediction)

@@ -4,16 +4,19 @@ to lose: finished work is never counted twice, a failure saves nothing, only
 transient errors are retried, and a sweeper re-queues lost jobs.
 """
 
+import threading
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import InterfaceError, OperationalError
 
 from alembic import command
 from alembic.config import Config
 from app.models.alert import Alert
 from app.models.prediction import Prediction
+from app.services import drift_detection_service as drift_service
 from app.services.drift_detection_service import run_drift_detection
 from app.services.prediction_sweeper_service import (
     MAX_ATTEMPTS,
@@ -117,6 +120,71 @@ class TestProcessedMarker:
         assert _fresh(db, p.id).processed_at is not None
 
 
+class TestTwoWorkersAtOnce:
+    def test_same_prediction_in_two_workers_counts_once(self, db):
+        """Gap A: a slow job the sweeper re-queued runs next to the original.
+        Both read "not processed yet"; without a row lock both count it."""
+        model = _model_with_history(db)
+        p = _seed_prediction(db, model.id, 0.10, BASE + timedelta(hours=1))
+        prediction_id, model_id = p.id, model.id
+
+        # Hold each worker at the same point, after it has decided to go ahead
+        # and before it saves, so that without a lock they overlap for sure.
+        # With the lock the second worker is still waiting for the first, so
+        # the barrier times out and the first carries on alone.
+        gate = threading.Barrier(2)
+        real = drift_service._baseline_from_values
+
+        def slow_baseline(values):
+            try:
+                gate.wait(timeout=1.5)
+            except threading.BrokenBarrierError:
+                pass
+            return real(values)
+
+        errors = []
+
+        def worker():
+            session = TestingSessionLocal()
+            try:
+                run_drift_detection(session, prediction_id, model_id)
+            except Exception as exc:  # surfaced below, not swallowed
+                errors.append(exc)
+            finally:
+                session.close()
+
+        with patch.object(drift_service, "_baseline_from_values", slow_baseline):
+            threads = [threading.Thread(target=worker) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=30)
+
+        assert errors == []
+        alert = db.query(Alert).filter(Alert.ml_model_id == model_id).one()
+        assert alert.occurrence_count == 1
+
+    def test_finished_prediction_does_not_keep_the_row_locked(self, db):
+        """Skipping a processed prediction must release its row lock at once,
+        or the next worker for it would wait on a lock nobody is using."""
+        model = _model_with_history(db)
+        p = _seed_prediction(db, model.id, 0.10, BASE + timedelta(hours=1))
+        run_drift_detection(db, p.id, model.id)
+        run_drift_detection(db, p.id, model.id)  # skipped: already processed
+
+        other = TestingSessionLocal()
+        try:
+            other.execute(text("SET LOCAL lock_timeout = '500ms'"))
+            # Would raise a lock timeout if the first session still held it.
+            other.execute(
+                text("SELECT id FROM predictions WHERE id = :i FOR UPDATE"),
+                {"i": p.id},
+            )
+        finally:
+            other.rollback()
+            other.close()
+
+
 class TestRetryPolicy:
     def test_only_transient_database_errors_are_retried(self):
         assert process_prediction_task.autoretry_for == TRANSIENT_ERRORS
@@ -164,7 +232,36 @@ class TestSweeper:
 
         enqueue.assert_not_called()
         assert result == {"requeued": 0, "gave_up": 1}
-        assert log.error.call_args.args[1] == stuck
+        log.error.assert_called_once()
+        assert log.error.call_args.args[1] == 1  # how many are stuck
+        assert log.error.call_args.args[3] == [stuck]  # which
+
+    def test_stuck_predictions_do_not_hide_newer_lost_ones(self, db):
+        """Gap B: stuck predictions are the oldest, so they used to fill the
+        batch every sweep and newer lost work was never reached."""
+        model = _seed_model(db)
+        for i in range(3):
+            self._stale(db, model, minutes_old=600 + i, attempts=MAX_ATTEMPTS)
+        newer = self._stale(db, model, minutes_old=30)
+        enqueue = MagicMock()
+
+        with patch("app.services.prediction_sweeper_service.BATCH_SIZE", 2):
+            result = requeue_unprocessed_predictions(db, enqueue)
+
+        enqueue.assert_called_once_with(newer)
+        assert result == {"requeued": 1, "gave_up": 3}
+
+    def test_a_pile_of_stuck_predictions_logs_one_line_per_sweep(self, db):
+        model = _seed_model(db)
+        for i in range(25):
+            self._stale(db, model, minutes_old=60 + i, attempts=MAX_ATTEMPTS)
+
+        with patch("app.services.prediction_sweeper_service.logger") as log:
+            requeue_unprocessed_predictions(db, MagicMock())
+
+        log.error.assert_called_once()
+        assert log.error.call_args.args[1] == 25
+        assert len(log.error.call_args.args[3]) == 10  # a sample, not all 25
 
     def test_broker_outage_does_not_burn_attempts(self, db):
         model = _seed_model(db)

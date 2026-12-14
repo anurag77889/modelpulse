@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from app.core.logging import logger
@@ -16,6 +16,9 @@ MAX_ATTEMPTS = 5
 # Work through the backlog in slices so one sweep stays short.
 BATCH_SIZE = 500
 
+# How many stuck prediction ids to name in the log line.
+STUCK_SAMPLE = 10
+
 
 def requeue_unprocessed_predictions(db: Session, enqueue) -> dict:
     """
@@ -26,28 +29,24 @@ def requeue_unprocessed_predictions(db: Session, enqueue) -> dict:
     attempts: the sweep stops at the first failure and tries again next time.
     """
     cutoff = datetime.now(UTC) - STALE_AFTER
+    unprocessed = (
+        Prediction.processed_at.is_(None),
+        Prediction.created_at < cutoff,
+    )
 
+    # Predictions that used up their attempts are left out of the batch.
+    # Otherwise, once BATCH_SIZE of them piled up (they are the oldest, so they
+    # sort first), they would fill every sweep and hide newer lost work.
     stale = (
-        db.query(Prediction.id, Prediction.processing_attempts)
-        .filter(Prediction.processed_at.is_(None), Prediction.created_at < cutoff)
+        db.query(Prediction.id)
+        .filter(*unprocessed, Prediction.processing_attempts < MAX_ATTEMPTS)
         .order_by(Prediction.created_at)
         .limit(BATCH_SIZE)
         .all()
     )
 
     requeued = 0
-    gave_up = 0
-    for prediction_id, attempts in stale:
-        if attempts >= MAX_ATTEMPTS:
-            gave_up += 1
-            logger.error(
-                "Prediction %s is still unprocessed after %d attempts; "
-                "giving up. Needs a look.",
-                prediction_id,
-                attempts,
-            )
-            continue
-
+    for (prediction_id,) in stale:
         try:
             enqueue(prediction_id)
         except Exception:
@@ -62,10 +61,27 @@ def requeue_unprocessed_predictions(db: Session, enqueue) -> dict:
         db.commit()
         requeued += 1
 
-    if requeued or gave_up:
-        logger.warning(
-            "Sweeper: re-queued %d unprocessed prediction(s), gave up on %d",
-            requeued,
+    # One summary line per sweep (not one per prediction) for the ones we have
+    # given up on, so a pile of them cannot flood the log.
+    stuck = (*unprocessed, Prediction.processing_attempts >= MAX_ATTEMPTS)
+    gave_up = db.query(func.count(Prediction.id)).filter(*stuck).scalar()
+    if gave_up:
+        oldest_ids = [
+            row.id
+            for row in db.query(Prediction.id)
+            .filter(*stuck)
+            .order_by(Prediction.created_at)
+            .limit(STUCK_SAMPLE)
+            .all()
+        ]
+        logger.error(
+            "%d prediction(s) are still unprocessed after %d attempts and "
+            "will not be retried. Needs a look. Oldest ids: %s",
             gave_up,
+            MAX_ATTEMPTS,
+            oldest_ids,
         )
+
+    if requeued:
+        logger.warning("Sweeper: re-queued %d unprocessed prediction(s)", requeued)
     return {"requeued": requeued, "gave_up": gave_up}
