@@ -8,6 +8,7 @@ from app.database import Base
 
 if TYPE_CHECKING:
     from .alert import Alert
+    from .drift import DriftReference, DriftReport
     from .prediction import Prediction
     from .user import User
 
@@ -58,6 +59,18 @@ class MLModel(Base):
     )
     alerts: Mapped[list["Alert"]] = relationship(
         "Alert",
+        back_populates="ml_model",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    drift_references: Mapped[list["DriftReference"]] = relationship(
+        "DriftReference",
+        back_populates="ml_model",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    drift_reports: Mapped[list["DriftReport"]] = relationship(
+        "DriftReport",
         back_populates="ml_model",
         cascade="all, delete-orphan",
         passive_deletes=True,

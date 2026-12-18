@@ -12,7 +12,7 @@ from app.core.logging import logger
 from app.core.redis import redis_client
 from app.limiter import limiter
 from app.models import Alert, MLModel, Prediction, User  # noqa: F401
-from app.routers import alerts, auth, models, oauth, predictions
+from app.routers import alerts, auth, drift, models, oauth, predictions
 
 
 @asynccontextmanager
@@ -69,6 +69,7 @@ def get_application() -> FastAPI:
     application.include_router(oauth.router)
     application.include_router(models.router)
     application.include_router(predictions.router)
+    application.include_router(drift.router)
     application.include_router(alerts.router)
 
     return application

@@ -78,6 +78,11 @@ Machine learning models often degrade after deployment due to data drift and cha
 
 - Automatic alert generation for model events
 - One open drift alert per model: while drift continues the alert grows
+- Input drift: each model gets a frozen reference (its first 300 predictions, re-pinnable). Every hour the newest inputs (after the reference) are compared with it, feature by feature, using PSI. Over 0.25 is drift and raises one `input_drift` alert that grows while it continues. An alert needs at least 300 new predictions; 100-299 are scored in the report only.
+  - `GET /models/{id}/drift/` - state and latest report
+  - `GET /models/{id}/drift/reports` - history
+  - `POST /models/{id}/drift/reference` - re-pin the reference after retraining (resolves the open input-drift alert)
+  - `POST /models/{id}/drift/check` - run a check now (5 per minute)
   (`occurrence_count`, `last_triggered_at`, worst `severity`) instead of a new
   alert per prediction; resolving it lets a new one open
 - List alerts with pagination
@@ -257,6 +262,10 @@ CELERY_RESULT_BACKEND=
 CORS_ORIGINS=[]          # JSON list, e.g. ["https://app.example.com"]
 TRUSTED_PROXY_COUNT=1    # proxies appending X-Forwarded-For (ALB = 1, none = 0)
 DRIFT_MIN_SCALE=0.01      # smallest normal wobble drift scoring assumes (0-1)
+DRIFT_REFERENCE_SIZE=300  # predictions that form a model's input-drift reference
+DRIFT_WINDOW_MIN_ALERT=300  # new predictions needed before input drift can alert
+DRIFT_PSI_ALERT=0.25      # PSI above this is drift (0.1 and up is "watch")
+DRIFT_CHECK_INTERVAL_SECONDS=3600  # how often the scheduled check runs
 ```
 
 Production mode refuses to start with `DEBUG=True`, `TESTING=True`, a missing
