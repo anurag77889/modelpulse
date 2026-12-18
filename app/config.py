@@ -99,6 +99,28 @@ class Settings(BaseSettings):
     # Must be above 0.
     DRIFT_MIN_SCALE: float = Field(default=0.01, gt=0)
 
+    # ── Input drift (compares recent inputs with a frozen reference) ──────
+    # How many of a model's first predictions form its reference, and the
+    # bounds for re-pinning one by hand.
+    DRIFT_REFERENCE_SIZE: int = Field(default=300, ge=50)
+    DRIFT_REFERENCE_MIN: int = Field(default=200, ge=50)
+    DRIFT_REFERENCE_MAX: int = Field(default=2000, ge=50)
+    # The current window is the newest predictions made after the reference.
+    # Below the first number there is too little data to score at all; below
+    # the second the scores are shown but never raise an alert (a window of
+    # 100 passes the alert line by chance about 6% of the time).
+    DRIFT_WINDOW_MAX: int = Field(default=500, ge=50)
+    DRIFT_WINDOW_MIN_SCORE: int = Field(default=100, ge=20)
+    DRIFT_WINDOW_MIN_ALERT: int = Field(default=300, ge=20)
+    # PSI (Population Stability Index) bands: under WATCH is fine, between
+    # the two is worth watching, over ALERT has drifted.
+    DRIFT_PSI_WATCH: float = Field(default=0.1, gt=0)
+    DRIFT_PSI_ALERT: float = Field(default=0.25, gt=0)
+    # Most features tracked per model (bounds report size).
+    DRIFT_MAX_FEATURES: int = Field(default=50, ge=1)
+    # How often the scheduled check runs.
+    DRIFT_CHECK_INTERVAL_SECONDS: float = Field(default=3600.0, gt=0)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

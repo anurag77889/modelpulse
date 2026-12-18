@@ -152,48 +152,21 @@ def record_drift_alert(
     Pass commit=False to make the alert part of a larger transaction (the
     caller commits).
     """
-    now = datetime.now(UTC)
     severity = _severity_for(drift_score)
-
-    insert_alert = insert(Alert).values(
+    occurrences = record_alert(
+        db,
+        model,
         alert_type="drift_detected",
+        severity=severity,
+        value=drift_score,
         message=(
             f"Drift detected on model '{model.name}' v{model.version}. "
             f"Drift score {drift_score:.4f} exceeds threshold "
             f"{model.drift_threshold:.4f}. "
             f"Prediction ID: {prediction_id}."
         ),
-        severity=severity,
-        triggered_value=drift_score,
-        ml_model_id=model.id,
-        occurrence_count=1,
-        last_triggered_at=now,
-        created_at=now,
-        is_resolved=False,
+        commit=commit,
     )
-    new = insert_alert.excluded
-    upsert = insert_alert.on_conflict_do_update(
-        index_elements=[Alert.ml_model_id, Alert.alert_type],
-        index_where=Alert.is_resolved == False,  # noqa: E712
-        set_={
-            "occurrence_count": Alert.occurrence_count + 1,
-            "last_triggered_at": new.last_triggered_at,
-            "triggered_value": func.greatest(
-                Alert.triggered_value, new.triggered_value
-            ),
-            "severity": case(
-                (
-                    _severity_rank(new.severity) > _severity_rank(Alert.severity),
-                    new.severity,
-                ),
-                else_=Alert.severity,
-            ),
-        },
-    ).returning(Alert.occurrence_count)
-
-    occurrences = db.execute(upsert).scalar_one()
-    if commit:
-        db.commit()
 
     if occurrences == 1:
         logger.warning(
@@ -205,6 +178,68 @@ def record_drift_alert(
             f"[DriftAlert] model_id={model.id} prediction_id={prediction_id} "
             f"drift={drift_score} added to open alert (seen {occurrences}x)"
         )
+
+
+def record_alert(
+    db: Session,
+    model: MLModel,
+    *,
+    alert_type: str,
+    severity: str,
+    message: str,
+    value: float,
+    commit: bool = True,
+    refresh_message: bool = False,
+) -> int:
+    """
+    Open the model's alert of this type, or add to the one already open.
+    Returns how many times it has now been seen (1 means it was just opened).
+
+    One INSERT ... ON CONFLICT against the partial unique index (one open
+    alert per model and type), so concurrent callers cannot open two and no
+    update is lost. The count only goes up, severity only gets worse, and the
+    value kept is the highest seen.
+
+    refresh_message replaces the stored message with the newest one, for
+    alerts whose text names what is wrong right now.
+    """
+    now = datetime.now(UTC)
+    insert_alert = insert(Alert).values(
+        alert_type=alert_type,
+        message=message,
+        severity=severity,
+        triggered_value=value,
+        ml_model_id=model.id,
+        occurrence_count=1,
+        last_triggered_at=now,
+        created_at=now,
+        is_resolved=False,
+    )
+    new = insert_alert.excluded
+    changes = {
+        "occurrence_count": Alert.occurrence_count + 1,
+        "last_triggered_at": new.last_triggered_at,
+        "triggered_value": func.greatest(Alert.triggered_value, new.triggered_value),
+        "severity": case(
+            (
+                _severity_rank(new.severity) > _severity_rank(Alert.severity),
+                new.severity,
+            ),
+            else_=Alert.severity,
+        ),
+    }
+    if refresh_message:
+        changes["message"] = new.message
+    upsert = insert_alert.on_conflict_do_update(
+        index_elements=[Alert.ml_model_id, Alert.alert_type],
+        index_where=Alert.is_resolved == False,  # noqa: E712
+        set_=changes,
+    ).returning(Alert.occurrence_count)
+
+    occurrences = db.execute(upsert).scalar_one()
+    if commit:
+        db.commit()
+    return occurrences
 
 
 def run_drift_detection(
